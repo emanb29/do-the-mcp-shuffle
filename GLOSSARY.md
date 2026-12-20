@@ -1,0 +1,25 @@
+# Do the MCP Shuffle
+
+An MCP server multiplexer: it presents one MCP server to a Client and serves each call from one of several Backends, chosen by Routing Rules.
+
+## Language
+
+**Client**:
+The MCP consumer connected to Shuffle (e.g. a coding agent). Shuffle acts as an MCP server toward it.
+_Avoid_: Consumer, downstream, frontend
+
+**Backend**:
+An MCP server that Shuffle connects to as an MCP client and forwards calls to.
+_Avoid_: Upstream, provider, target, server (unqualified)
+
+**Backend Pool**:
+A set of interchangeable Backends exposed to the Client as one set of tools.
+_Avoid_: Group, cluster, pool (unqualified)
+
+**Routing Rule**:
+The rule that decides which Backend in a Backend Pool serves a given call.
+_Avoid_: Policy, strategy, route
+
+**Quota**:
+A Backend's usage allowance over a time window, after which it refuses further calls until the window resets.
+_Avoid_: Limit, credits, budget
