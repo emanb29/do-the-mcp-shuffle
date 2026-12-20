@@ -31,3 +31,11 @@ _Avoid_: Server mode, hosted mode, cloud mode
 **Quota**:
 A Backend's usage allowance over a time window, after which it refuses further calls until the window resets.
 _Avoid_: Limit, credits, budget
+
+**Exhausted**:
+The state of a Backend whose Quota is spent. It is skipped until Reset.
+_Avoid_: Rate-limited, throttled, blocked, out of credits
+
+**Reset**:
+The moment an Exhausted Backend's Quota is expected back.
+_Avoid_: Refill, renewal, expiry
