@@ -36,6 +36,10 @@ _Avoid_: Limit, credits, budget
 The state of a Backend whose Quota is spent. It is skipped until Reset.
 _Avoid_: Rate-limited, throttled, blocked, out of credits
 
+**Unhealthy**:
+The state of a Backend that recently failed to deliver or complete a call for a reason other than Quota. It is skipped for a short, growing interval, then tried again. Unlike Exhausted, it is a guess, not a known refusal.
+_Avoid_: Down, tripped, dead, offline
+
 **Reset**:
 The moment an Exhausted Backend's Quota is expected back.
 _Avoid_: Refill, renewal, expiry
