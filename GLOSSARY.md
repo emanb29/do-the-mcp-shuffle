@@ -39,3 +39,11 @@ _Avoid_: Rate-limited, throttled, blocked, out of credits
 **Reset**:
 The moment an Exhausted Backend's Quota is expected back.
 _Avoid_: Refill, renewal, expiry
+
+**Backend Session ID**:
+An opaque id that a Backend issues in one call's result and that a later call passes back to refer to state held by that Backend. An application-layer construct, distinct from the transport-layer MCP session.
+_Avoid_: Handle, token, ref, MCP session id
+
+**Affinity**:
+The binding of a call that carries a Backend Session ID to the Backend that issued it.
+_Avoid_: Stickiness, pinning
