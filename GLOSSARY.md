@@ -20,6 +20,14 @@ _Avoid_: Group, cluster, pool (unqualified)
 The rule that decides which Backend in a Backend Pool serves a given call.
 _Avoid_: Policy, strategy, route
 
+**Local mode**:
+Shuffle serving Clients on the same machine, all of them sharing one running Shuffle.
+_Avoid_: Desktop mode, client mode
+
+**Remote mode**:
+Shuffle serving Clients over the network, from behind a reverse proxy.
+_Avoid_: Server mode, hosted mode, cloud mode
+
 **Quota**:
 A Backend's usage allowance over a time window, after which it refuses further calls until the window resets.
 _Avoid_: Limit, credits, budget
