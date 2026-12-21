@@ -194,6 +194,8 @@ pub struct Matcher {
 pub enum MatchCondition {
     /// Text prefix of an `isError` tool result.
     IsErrorPrefix(String),
+    /// Substring anywhere in the text of an `isError` tool result.
+    IsErrorContains(String),
     /// `structuredContent.error.code` of an `isError` tool result.
     ErrorCode(String),
     /// HTTP status of the Backend's response.
@@ -207,6 +209,8 @@ pub enum MatchOutcome {
     Exhausted,
     /// Retry on the next Backend without marking this one.
     RefusedTransient,
+    /// Treat as a call that never reached the tool: mark Unhealthy and fail over.
+    NotDelivered,
 }
 
 /// A Backend Pool, exposed to a Client as one set of tools.

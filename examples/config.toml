@@ -34,8 +34,8 @@ credential = { file = "~/.config/shuffle/firecrawl.key" }   # or { env = "FIRECR
 
 [[backends.keyless.matchers]]            # same name replaces a preset entry; a new name adds one
 name    = "custom-quota"
-when    = { is_error_prefix = "Quota exceeded" }   # or { error_code = "..." } / { http_status = 402 }
-outcome = "exhausted"                    # exhausted | refused_transient
+when    = { is_error_prefix = "Quota exceeded" }   # or is_error_contains / error_code / http_status
+outcome = "exhausted"                    # exhausted | refused_transient | not_delivered
 cooldown_guess = "1h"
 # disable = ["<preset entry name>"] removes a preset entry (Backend or Pool level).
 
