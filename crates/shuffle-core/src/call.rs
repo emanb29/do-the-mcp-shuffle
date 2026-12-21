@@ -123,6 +123,22 @@ impl TransportFailure {
     }
 }
 
+/// One progress notification from a Backend, to be re-emitted toward the Client.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Progress {
+    pub progress: f64,
+    pub total: Option<f64>,
+    pub message: Option<String>,
+}
+
+/// Receives a call's progress notifications.
+pub type ProgressSink = std::sync::Arc<dyn Fn(Progress) + Send + Sync>;
+
+/// A sink that drops progress, for callers that don't forward it.
+pub fn ignore_progress() -> ProgressSink {
+    std::sync::Arc::new(|_| {})
+}
+
 /// What one attempt on one Backend produced.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Attempt {
