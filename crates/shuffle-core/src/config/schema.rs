@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const fn secs(n: u64) -> Duration {
     Duration::from_secs(n)
@@ -156,7 +156,7 @@ pub enum Preset {
 }
 
 /// Where a secret lives. The config never holds the secret itself.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Credential {
     /// Name of an environment variable in the daemon's environment.

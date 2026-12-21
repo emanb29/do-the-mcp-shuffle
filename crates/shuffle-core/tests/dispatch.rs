@@ -666,3 +666,31 @@ async fn affinity_never_follows_a_reconfigured_backend() {
     assert!(text.contains("restart"), "{text}");
     assert_eq!(t.take_calls().len(), 0);
 }
+
+#[tokio::test]
+async fn quota_state_survives_export_and_import() {
+    let (t, c) = (
+        FakeTransport::default(),
+        TestClock::at("2026-01-01T10:00:00Z"),
+    );
+    t.error("keyless", DAILY_LIMIT);
+    t.ok("keyed", "x");
+    let d = dispatcher(&t, &c, Offers::all());
+    let changes = d.quota_changes();
+    d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
+    assert_eq!(*changes.borrow(), 1);
+
+    let records = d.export_quota();
+    let restarted = dispatcher(&t, &c, Offers::all());
+    restarted.import_quota(records);
+
+    assert!(matches!(
+        restarted.availability("keyless"),
+        Some(Availability::Exhausted(_))
+    ));
+    assert_eq!(
+        restarted.availability("keyed"),
+        Some(Availability::Available)
+    );
+}
