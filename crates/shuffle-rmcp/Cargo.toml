@@ -1,0 +1,33 @@
+[package]
+name = "shuffle-rmcp"
+version = "0.1.0"
+description = "MCP wire adapter for Shuffle: maps shuffle-core to and from rmcp (ADR-0003)."
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+reqwest = { version = "0.13", default-features = false }
+rmcp = { version = "3.16", default-features = false, features = [
+    "client",
+    "reqwest",
+    "server",
+    "transport-async-rw",
+    "transport-streamable-http-client-reqwest",
+    "transport-streamable-http-server",
+] }
+serde_json = "1"
+shuffle-core = { path = "../shuffle-core" }
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
+tracing = "0.1"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+http = "1"
