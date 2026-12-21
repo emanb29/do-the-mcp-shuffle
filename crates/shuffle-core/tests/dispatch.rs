@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
-use shuffle_core::call::{Attempt, FailureKind, ToolCall, ToolResult, TransportFailure};
+use shuffle_core::call::{
+    Attempt, FailureKind, ProgressSink, ToolCall, ToolResult, TransportFailure, ignore_progress,
+};
 use shuffle_core::config::Config;
 use shuffle_core::dispatch::{Clock, Dispatcher, Outcome, ToolOffers, Transport};
 use shuffle_core::effective::{Effective, EffectiveBackend};
@@ -65,7 +67,13 @@ impl FakeTransport {
 }
 
 impl Transport for FakeTransport {
-    async fn call(&self, backend: &EffectiveBackend, _call: &ToolCall, _idle: Duration) -> Attempt {
+    async fn call(
+        &self,
+        backend: &EffectiveBackend,
+        _call: &ToolCall,
+        _idle: Duration,
+        _progress: ProgressSink,
+    ) -> Attempt {
         self.calls.lock().unwrap().push(backend.name.clone());
         let step = self
             .script
@@ -156,7 +164,9 @@ async fn first_available_backend_serves_the_call() {
     t.ok("keyless", "hi");
     let d = dispatcher(&t, &c, Offers::all());
 
-    let out = d.call("web", &call("firecrawl_scrape")).await;
+    let out = d
+        .call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
 
     assert_eq!(text_of(&out), "hi");
     assert_eq!(t.take_calls(), ["keyless"]);
@@ -174,14 +184,20 @@ async fn exhausted_backend_falls_back_and_is_skipped_until_reset() {
     let d = dispatcher(&t, &c, Offers::all());
 
     assert_eq!(
-        text_of(&d.call("web", &call("firecrawl_scrape")).await),
+        text_of(
+            &d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+                .await
+        ),
         "from keyed"
     );
     assert_eq!(t.take_calls(), ["keyless", "keyed"]);
 
     c.advance(60);
     assert_eq!(
-        text_of(&d.call("web", &call("firecrawl_scrape")).await),
+        text_of(
+            &d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+                .await
+        ),
         "again keyed"
     );
     assert_eq!(t.take_calls(), ["keyed"]);
@@ -208,8 +224,12 @@ async fn all_exhausted_fails_fast_with_a_synthesized_report() {
     );
     let d = dispatcher(&t, &c, Offers::all());
 
-    let first = d.call("web", &call("firecrawl_scrape")).await;
-    let second = d.call("web", &call("firecrawl_scrape")).await;
+    let first = d
+        .call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
+    let second = d
+        .call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
 
     assert_eq!(t.take_calls(), ["keyless", "keyed"]);
     for out in [&first, &second] {
@@ -237,15 +257,20 @@ async fn recovery_after_reset_is_learned() {
     t.ok("keyed", "fallback 2");
     let d = dispatcher(&t, &c, Offers::all());
 
-    d.call("web", &call("firecrawl_scrape")).await;
+    d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
     c.advance(2 * 3600); // past the 1 h guess
     assert_eq!(
-        text_of(&d.call("web", &call("firecrawl_scrape")).await),
+        text_of(
+            &d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+                .await
+        ),
         "back"
     );
 
     c.advance(3600);
-    d.call("web", &call("firecrawl_scrape")).await;
+    d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
     assert!(matches!(
         d.availability("keyless"),
         Some(Availability::Exhausted(r)) if r.source == ResetSource::Learned
@@ -264,11 +289,17 @@ async fn not_delivered_fails_over_and_demotes_the_backend() {
     let d = dispatcher(&t, &c, Offers::all());
 
     assert_eq!(
-        text_of(&d.call("web", &call("firecrawl_crawl")).await),
+        text_of(
+            &d.call("web", &call("firecrawl_crawl"), &ignore_progress())
+                .await
+        ),
         "one"
     );
     assert_eq!(
-        text_of(&d.call("web", &call("firecrawl_crawl")).await),
+        text_of(
+            &d.call("web", &call("firecrawl_crawl"), &ignore_progress())
+                .await
+        ),
         "two"
     );
     assert_eq!(t.take_calls(), ["keyless", "keyed", "keyed"]);
@@ -289,11 +320,15 @@ async fn unhealthy_backends_are_a_last_resort() {
     t.ok("keyless", "rescued");
     let d = dispatcher(&t, &c, Offers::all());
 
-    d.call("web", &call("firecrawl_scrape")).await;
+    d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
     t.take_calls();
     // Both Unhealthy now; they are still tried, in Pool order.
     assert_eq!(
-        text_of(&d.call("web", &call("firecrawl_scrape")).await),
+        text_of(
+            &d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+                .await
+        ),
         "rescued"
     );
     assert_eq!(t.take_calls(), ["keyless"]);
@@ -308,7 +343,9 @@ async fn maybe_executed_is_passed_through_for_unsafe_tools() {
     t.fail("keyless", FailureKind::MaybeExecuted);
     let d = dispatcher(&t, &c, Offers::all());
 
-    let out = d.call("web", &call("firecrawl_agent")).await;
+    let out = d
+        .call("web", &call("firecrawl_agent"), &ignore_progress())
+        .await;
 
     assert!(matches!(&out, Outcome::BackendFailure { backend, .. } if backend == "keyless"));
     assert_eq!(t.take_calls(), ["keyless"]);
@@ -325,7 +362,10 @@ async fn maybe_executed_fails_over_for_retry_safe_tools() {
     let d = dispatcher(&t, &c, Offers::all());
 
     assert_eq!(
-        text_of(&d.call("web", &call("firecrawl_scrape")).await),
+        text_of(
+            &d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+                .await
+        ),
         "safe retry"
     );
 }
@@ -339,7 +379,9 @@ async fn tool_answered_errors_pass_through_without_failover() {
     t.error("keyless", "Invalid URL");
     let d = dispatcher(&t, &c, Offers::all());
 
-    let out = d.call("web", &call("firecrawl_scrape")).await;
+    let out = d
+        .call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
 
     assert_eq!(text_of(&out), "Invalid URL");
     assert_eq!(t.take_calls(), ["keyless"]);
@@ -355,7 +397,9 @@ async fn single_eligible_backend_failure_is_passed_through() {
     let offers = Offers(HashMap::from([("keyless", HashSet::new())]));
     let d = dispatcher(&t, &c, offers);
 
-    let out = d.call("web", &call("firecrawl_crawl")).await;
+    let out = d
+        .call("web", &call("firecrawl_crawl"), &ignore_progress())
+        .await;
 
     assert!(matches!(&out, Outcome::BackendFailure { backend, .. } if backend == "keyed"));
     assert_eq!(t.take_calls(), ["keyed"]);
@@ -373,7 +417,7 @@ async fn unknown_tool_gets_a_synthesized_error() {
     ]));
     let d = dispatcher(&t, &c, offers);
 
-    let out = d.call("web", &call("nope")).await;
+    let out = d.call("web", &call("nope"), &ignore_progress()).await;
 
     assert!(text_of(&out).contains("nope"));
     assert_eq!(t.take_calls().len(), 0);
@@ -388,7 +432,9 @@ async fn whole_request_deadline_is_shuffles_own() {
     t.push("keyless", Step::Sleep(Duration::from_secs(301)));
     let d = dispatcher(&t, &c, Offers::all());
 
-    let out = d.call("web", &call("firecrawl_scrape")).await;
+    let out = d
+        .call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
 
     let Outcome::Result(r) = &out else {
         panic!("expected a synthesized result")
@@ -412,10 +458,17 @@ async fn affinity_routes_follow_ups_to_the_issuing_backend() {
     t.ok("keyed", "parsed");
     let d = dispatcher(&t, &c, Offers::all());
 
-    d.call("web", &call("firecrawl_parse")).await;
+    d.call("web", &call("firecrawl_parse"), &ignore_progress())
+        .await;
     t.take_calls();
     let args = json!({ "uploadRef": "up_1" }).as_object().unwrap().clone();
-    let out = d.call("web", &ToolCall::new("firecrawl_parse", args)).await;
+    let out = d
+        .call(
+            "web",
+            &ToolCall::new("firecrawl_parse", args),
+            &ignore_progress(),
+        )
+        .await;
 
     assert_eq!(text_of(&out), "parsed");
     assert_eq!(t.take_calls(), ["keyed"]);
@@ -434,11 +487,12 @@ async fn affine_backend_unavailable_asks_the_agent_to_restart() {
     t.error("keyless", DAILY_LIMIT);
     let d = dispatcher(&t, &c, Offers::all());
 
-    d.call("web", &call("firecrawl_parse")).await;
+    d.call("web", &call("firecrawl_parse"), &ignore_progress())
+        .await;
     let args = json!({ "uploadRef": "up_2" }).as_object().unwrap().clone();
     let follow_up = ToolCall::new("firecrawl_parse", args);
-    let refused = d.call("web", &follow_up).await;
-    let skipped = d.call("web", &follow_up).await;
+    let refused = d.call("web", &follow_up, &ignore_progress()).await;
+    let skipped = d.call("web", &follow_up, &ignore_progress()).await;
 
     assert_eq!(t.take_calls(), ["keyless", "keyless"]);
     for out in [refused, skipped] {
@@ -457,7 +511,8 @@ async fn hot_reload_keeps_state_for_unchanged_backends() {
     t.error("keyless", DAILY_LIMIT);
     t.ok("keyed", "x");
     let d = dispatcher(&t, &c, Offers::all());
-    d.call("web", &call("firecrawl_scrape")).await;
+    d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
 
     d.replace_effective(effective(
         &CONFIG.replace("[pools.web]", "idle = \"2m\"\n[pools.web]"),
@@ -471,4 +526,143 @@ async fn hot_reload_keeps_state_for_unchanged_backends() {
         &CONFIG.replace("k.example.test", "k2.example.test"),
     ));
     assert_eq!(d.availability("keyless"), Some(Availability::Available));
+}
+
+#[tokio::test]
+async fn sole_backend_exhausted_still_gets_shuffles_report() {
+    let (t, c) = (
+        FakeTransport::default(),
+        TestClock::at("2026-01-01T10:00:00Z"),
+    );
+    t.error("keyless", DAILY_LIMIT);
+    let offers = Offers(HashMap::from([("keyed", HashSet::new())]));
+    let d = dispatcher(&t, &c, offers);
+
+    let text = text_of(
+        &d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+            .await,
+    );
+
+    assert!(text.contains("Exhausted until"), "{text}");
+    assert!(text.contains(DAILY_LIMIT), "{text}");
+}
+
+#[tokio::test]
+async fn fail_fast_report_repeats_the_last_refusal() {
+    let (t, c) = (
+        FakeTransport::default(),
+        TestClock::at("2026-01-01T10:00:00Z"),
+    );
+    t.error("keyless", DAILY_LIMIT);
+    let offers = Offers(HashMap::from([("keyed", HashSet::new())]));
+    let d = dispatcher(&t, &c, offers);
+    d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
+
+    let text = text_of(
+        &d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+            .await,
+    );
+
+    assert_eq!(t.take_calls(), ["keyless"]);
+    assert!(
+        text.contains("skipped") && text.contains(DAILY_LIMIT),
+        "{text}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn deadline_marks_the_in_flight_backend_unhealthy() {
+    let (t, c) = (
+        FakeTransport::default(),
+        TestClock::at("2026-01-01T10:00:00Z"),
+    );
+    t.push("keyless", Step::Sleep(Duration::from_secs(301)));
+    let d = dispatcher(&t, &c, Offers::all());
+
+    let text = text_of(
+        &d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+            .await,
+    );
+
+    assert!(
+        text.contains("keyless: no answer before Shuffle's deadline"),
+        "{text}"
+    );
+    assert!(matches!(
+        d.availability("keyless"),
+        Some(Availability::Unhealthy { .. })
+    ));
+}
+
+#[tokio::test]
+async fn unhealthy_backends_wait_while_another_is_available() {
+    let (t, c) = (
+        FakeTransport::default(),
+        TestClock::at("2026-01-01T10:00:00Z"),
+    );
+    t.fail("keyless", FailureKind::NotDelivered);
+    t.ok("keyed", "one");
+    t.fail("keyed", FailureKind::NotDelivered);
+    let d = dispatcher(&t, &c, Offers::all());
+    d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
+    t.take_calls();
+
+    d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
+
+    assert_eq!(t.take_calls(), ["keyed"]);
+}
+
+#[tokio::test]
+async fn reset_hint_in_a_result_wins() {
+    let (t, c) = (
+        FakeTransport::default(),
+        TestClock::at("2026-01-01T10:00:00Z"),
+    );
+    t.answer(
+        "keyless",
+        json!({
+            "content": [{ "type": "text", "text": DAILY_LIMIT }],
+            "isError": true,
+            "structuredContent": { "retry_after_seconds": 120 }
+        }),
+    );
+    t.ok("keyed", "x");
+    let d = dispatcher(&t, &c, Offers::all());
+
+    d.call("web", &call("firecrawl_scrape"), &ignore_progress())
+        .await;
+
+    assert!(matches!(
+        d.availability("keyless"),
+        Some(Availability::Exhausted(r)) if r.source == ResetSource::Hinted
+    ));
+}
+
+#[tokio::test]
+async fn affinity_never_follows_a_reconfigured_backend() {
+    let (t, c) = (
+        FakeTransport::default(),
+        TestClock::at("2026-01-01T10:00:00Z"),
+    );
+    t.answer(
+        "keyless",
+        json!({ "content": [], "structuredContent": { "uploadRef": "up_3" } }),
+    );
+    let d = dispatcher(&t, &c, Offers::all());
+    d.call("web", &call("firecrawl_parse"), &ignore_progress())
+        .await;
+    t.take_calls();
+    d.replace_effective(effective(
+        &CONFIG.replace("k.example.test", "k2.example.test"),
+    ));
+
+    let args = json!({ "uploadRef": "up_3" }).as_object().unwrap().clone();
+    let follow_up = ToolCall::new("firecrawl_parse", args);
+    let text = text_of(&d.call("web", &follow_up, &ignore_progress()).await);
+
+    assert!(text.contains("restart"), "{text}");
+    assert_eq!(t.take_calls().len(), 0);
 }

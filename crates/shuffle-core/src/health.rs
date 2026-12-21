@@ -37,10 +37,12 @@ pub enum Availability {
     Unhealthy { until: Timestamp },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct ExhaustedMark {
     reset: ResetPrediction,
     last_refusal: Timestamp,
+    /// The Backend's own refusal text, repeated in later fail-fast reports.
+    message: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +51,7 @@ struct UnhealthyMark {
     streak: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Health {
     exhausted: Option<ExhaustedMark>,
     unhealthy: Option<UnhealthyMark>,
@@ -58,9 +60,18 @@ pub struct Health {
 /// A recovery observation `(last refusal, first success]` for Reset learning.
 pub type Recovery = (Timestamp, Timestamp);
 
+/// One Quota refusal, as input to [`Health::on_exhausted`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub at: Timestamp,
+    /// A Reset hint the Backend sent with this refusal; overrides everything.
+    pub hint: Option<ResetPrediction>,
+    pub message: String,
+}
+
 impl Health {
     pub fn availability(&self, now: Timestamp) -> Availability {
-        if let Some(e) = self.exhausted
+        if let Some(e) = &self.exhausted
             && now < e.reset.at
         {
             return Availability::Exhausted(e.reset);
@@ -71,35 +82,57 @@ impl Health {
         }
     }
 
+    /// The text of the most recent Quota refusal, while one is on record.
+    pub fn last_refusal_message(&self) -> Option<&str> {
+        self.exhausted.as_ref().map(|e| e.message.as_str())
+    }
+
     /// The Backend answered (successfully, or with a tool-level error). Clears all
-    /// marks; if it had been Exhausted, yields the recovery bracket.
-    pub fn on_answer(&self, now: Timestamp) -> (Self, Option<Recovery>) {
-        let recovery = self.exhausted.map(|e| (e.last_refusal, now));
+    /// marks. If it had been Exhausted and this call was sent after the refusal,
+    /// yields the recovery bracket; an earlier-sent call says nothing about Reset.
+    pub fn on_answer(&self, now: Timestamp, sent_at: Timestamp) -> (Self, Option<Recovery>) {
+        let recovery = self
+            .exhausted
+            .as_ref()
+            .filter(|e| sent_at >= e.last_refusal)
+            .map(|e| (e.last_refusal, now));
         (Self::default(), recovery)
     }
 
-    /// The Backend refused for Quota. A refusal after the predicted Reset means the
-    /// prediction was early: retry after `probe_interval`. Otherwise `predict`
-    /// supplies the next Reset.
+    /// A transient refusal: the Backend is reachable, so Unhealthy clears.
+    #[must_use]
+    pub fn on_refused(&self) -> Self {
+        Self {
+            exhausted: self.exhausted.clone(),
+            unhealthy: None,
+        }
+    }
+
+    /// The Backend refused for Quota. Precedence: the refusal's own hint; then, if
+    /// the refusal came after the predicted Reset (the prediction was early), a
+    /// retry after `probe_interval`; then a standing prediction; then `predict`.
     #[must_use]
     pub fn on_exhausted(
         &self,
-        now: Timestamp,
+        refusal: Refusal,
         probe_interval: Duration,
         predict: impl FnOnce() -> ResetPrediction,
     ) -> Self {
-        let reset = match self.exhausted {
-            Some(e) if now >= e.reset.at => ResetPrediction {
+        let now = refusal.at;
+        let reset = match (&self.exhausted, refusal.hint) {
+            (_, Some(hint)) => hint,
+            (Some(e), None) if now >= e.reset.at => ResetPrediction {
                 at: add(now, probe_interval),
                 source: ResetSource::Probe,
             },
-            Some(e) => e.reset,
-            None => predict(),
+            (Some(e), None) => e.reset,
+            (None, None) => predict(),
         };
         Self {
             exhausted: Some(ExhaustedMark {
                 reset,
                 last_refusal: now,
+                message: refusal.message,
             }),
             unhealthy: None,
         }
@@ -112,7 +145,7 @@ impl Health {
         let factor = 2u32.saturating_pow(streak - 1);
         let window = backoff.base.saturating_mul(factor).min(backoff.cap);
         Self {
-            exhausted: self.exhausted,
+            exhausted: self.exhausted.clone(),
             unhealthy: Some(UnhealthyMark {
                 until: add(now, window),
                 streak,
@@ -158,6 +191,14 @@ mod tests {
         cap: Duration::from_secs(300),
     };
 
+    fn refusal(at: &str) -> Refusal {
+        Refusal {
+            at: ts(at),
+            hint: None,
+            message: "no quota".into(),
+        }
+    }
+
     fn guess(at: &str) -> impl FnOnce() -> ResetPrediction {
         let at = ts(at);
         move || ResetPrediction {
@@ -177,7 +218,7 @@ mod tests {
     #[test]
     fn exhausted_until_predicted_reset_then_available() {
         let h = Health::default().on_exhausted(
-            ts("2026-01-01T10:00:00Z"),
+            refusal("2026-01-01T10:00:00Z"),
             Duration::from_secs(900),
             guess("2026-01-01T11:00:00Z"),
         );
@@ -195,13 +236,15 @@ mod tests {
     fn refusal_after_predicted_reset_probes_later() {
         let h = Health::default()
             .on_exhausted(
-                ts("2026-01-01T10:00:00Z"),
+                refusal("2026-01-01T10:00:00Z"),
                 Duration::from_secs(900),
                 guess("2026-01-01T11:00:00Z"),
             )
-            .on_exhausted(ts("2026-01-01T11:05:00Z"), Duration::from_secs(900), || {
-                unreachable!("prediction not consulted while probing")
-            });
+            .on_exhausted(
+                refusal("2026-01-01T11:05:00Z"),
+                Duration::from_secs(900),
+                || unreachable!("prediction not consulted while probing"),
+            );
         assert_eq!(
             h.availability(ts("2026-01-01T11:10:00Z")),
             Availability::Exhausted(ResetPrediction {
@@ -214,18 +257,20 @@ mod tests {
     #[test]
     fn answer_after_exhaustion_yields_recovery_bracket() {
         let h = Health::default().on_exhausted(
-            ts("2026-01-01T10:00:00Z"),
+            refusal("2026-01-01T10:00:00Z"),
             Duration::from_secs(900),
             guess("2026-01-01T11:00:00Z"),
         );
-        let (h, recovery) = h.on_answer(ts("2026-01-01T11:01:00Z"));
+        let (h, recovery) = h.on_answer(ts("2026-01-01T11:01:00Z"), ts("2026-01-01T11:00:30Z"));
         assert_eq!(
             recovery,
             Some((ts("2026-01-01T10:00:00Z"), ts("2026-01-01T11:01:00Z")))
         );
         assert_eq!(h, Health::default());
         assert_eq!(
-            Health::default().on_answer(ts("2026-01-01T00:00:00Z")).1,
+            Health::default()
+                .on_answer(ts("2026-01-01T00:00:00Z"), ts("2026-01-01T00:00:00Z"))
+                .1,
             None
         );
     }
@@ -248,7 +293,10 @@ mod tests {
     #[test]
     fn answer_clears_unhealthy() {
         let t0 = ts("2026-01-01T00:00:00Z");
-        let h = Health::default().on_failure(t0, BACKOFF).on_answer(t0).0;
+        let h = Health::default()
+            .on_failure(t0, BACKOFF)
+            .on_answer(t0, t0)
+            .0;
         assert_eq!(h.availability(t0), Availability::Available);
     }
 
@@ -281,5 +329,51 @@ mod tests {
             pinned_reset(&pin, ts("2026-01-01T00:00:00Z")),
             Some(ts("2026-01-01T01:00:00Z"))
         );
+    }
+
+    #[test]
+    fn answer_to_a_call_sent_before_the_refusal_is_not_a_recovery() {
+        let h = Health::default().on_exhausted(
+            refusal("2026-01-01T10:00:00Z"),
+            Duration::from_secs(900),
+            guess("2026-01-01T11:00:00Z"),
+        );
+        let (_, recovery) = h.on_answer(ts("2026-01-01T10:00:05Z"), ts("2026-01-01T09:59:59Z"));
+        assert_eq!(recovery, None);
+    }
+
+    #[test]
+    fn hint_overrides_probe_and_message_is_kept() {
+        let hint = ResetPrediction {
+            at: ts("2026-01-01T12:00:00Z"),
+            source: ResetSource::Hinted,
+        };
+        let h = Health::default()
+            .on_exhausted(
+                refusal("2026-01-01T10:00:00Z"),
+                Duration::from_secs(900),
+                guess("2026-01-01T11:00:00Z"),
+            )
+            .on_exhausted(
+                Refusal {
+                    hint: Some(hint),
+                    message: "again".into(),
+                    ..refusal("2026-01-01T11:05:00Z")
+                },
+                Duration::from_secs(900),
+                || unreachable!(),
+            );
+        assert_eq!(
+            h.availability(ts("2026-01-01T11:30:00Z")),
+            Availability::Exhausted(hint)
+        );
+        assert_eq!(h.last_refusal_message(), Some("again"));
+    }
+
+    #[test]
+    fn transient_refusal_clears_unhealthy_but_keeps_exhaustion() {
+        let t0 = ts("2026-01-01T00:00:00Z");
+        let h = Health::default().on_failure(t0, BACKOFF).on_refused();
+        assert_eq!(h.availability(t0), Availability::Available);
     }
 }

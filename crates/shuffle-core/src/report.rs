@@ -16,6 +16,8 @@ pub(crate) enum Report {
     NotDelivered(String),
     /// Maybe executed, then retried elsewhere because the tool is retry-safe.
     MaybeExecutedRetried(String),
+    /// Still running when Shuffle's deadline passed.
+    DeadlineInFlight,
 }
 
 pub(crate) struct NoBackend<'a> {
@@ -82,6 +84,9 @@ fn describe(report: &Report) -> String {
         Report::Exhausted(reset) => exhausted(reset),
         Report::Refused => "refused this request (transient)".to_owned(),
         Report::NotDelivered(why) => format!("not delivered ({why})"),
+        Report::DeadlineInFlight => {
+            "no answer before Shuffle's deadline; may have taken effect".to_owned()
+        }
         Report::MaybeExecutedRetried(why) => {
             format!("may have taken effect ({why}); retried elsewhere as the tool is retry-safe")
         }

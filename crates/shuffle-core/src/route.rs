@@ -1,7 +1,8 @@
 //! The `ordered_fallback` Routing Rule: which Backends to try for a call, in order.
 //!
-//! Only Backends offering the tool are eligible. Available ones go first in Pool
-//! order; Unhealthy ones follow as a last resort; Exhausted ones are skipped.
+//! Only Backends offering the tool are eligible. Available ones are tried in Pool
+//! order. Only when none is Available do Unhealthy ones get a last-resort attempt.
+//! Exhausted ones are skipped.
 
 use crate::health::{Availability, ResetPrediction};
 
@@ -46,10 +47,12 @@ pub fn plan(
             _ => None,
         })
         .collect();
-    Plan {
-        order: available.into_iter().chain(unhealthy).collect(),
-        skipped,
-    }
+    let order = if available.is_empty() {
+        unhealthy
+    } else {
+        available
+    };
+    Plan { order, skipped }
 }
 
 #[cfg(test)]
@@ -80,9 +83,20 @@ mod tests {
                 _ => Availability::Available,
             },
         );
-        assert_eq!(p.order, names(&["c", "d", "a"]));
+        assert_eq!(p.order, names(&["c", "d"]));
         assert_eq!(p.skipped, [("b".to_owned(), reset)]);
         assert!(!p.no_offer());
+    }
+
+    #[test]
+    fn unhealthy_backends_are_tried_only_when_none_is_available() {
+        let until = Timestamp::UNIX_EPOCH;
+        let p = plan(
+            &names(&["a", "b"]),
+            |_| true,
+            |_| Availability::Unhealthy { until },
+        );
+        assert_eq!(p.order, names(&["a", "b"]));
     }
 
     #[test]

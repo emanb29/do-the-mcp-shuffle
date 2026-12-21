@@ -11,12 +11,12 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::call::{ToolCall, ToolResult};
-use crate::config::AffinityRule;
+use crate::config::{AffinityRule, BackendIdentity};
 use crate::health::add;
 
 #[derive(Debug, Clone)]
 struct Entry {
-    backend: String,
+    backend: BackendIdentity,
     expires: Timestamp,
     seq: u64,
 }
@@ -48,7 +48,7 @@ impl AffinityTable {
         self.entries.is_empty()
     }
 
-    pub fn bind(&mut self, id: String, backend: String, expires: Timestamp) {
+    pub fn bind(&mut self, id: String, backend: BackendIdentity, expires: Timestamp) {
         self.remove(&id);
         let seq = self.bump();
         self.by_age.insert(seq, id.clone());
@@ -69,7 +69,11 @@ impl AffinityTable {
     }
 
     /// The issuing Backend, if the ID is known and unexpired. Refreshes recency.
-    pub fn lookup(&mut self, id: &str, now: Timestamp) -> Option<String> {
+    ///
+    /// Keyed by identity, not name: if a reload points the name at a different
+    /// endpoint or credential, the caller sees the mismatch and never forwards
+    /// the ID to a Backend that did not mint it.
+    pub fn lookup(&mut self, id: &str, now: Timestamp) -> Option<BackendIdentity> {
         let entry = self.entries.get(id)?;
         if entry.expires <= now {
             self.remove(id);
@@ -129,6 +133,13 @@ pub fn minted_ids(
 
 /// The first Backend Session ID this call carries back, if any rule applies.
 pub fn carried_id(rules: &[AffinityRule], call: &ToolCall) -> Option<String> {
+    if !rules
+        .iter()
+        .flat_map(|r| &r.carry)
+        .any(|c| c.tool == call.name)
+    {
+        return None;
+    }
     let args = call.arguments_value();
     rules
         .iter()
@@ -160,6 +171,14 @@ mod tests {
 
     fn ts(s: &str) -> Timestamp {
         s.parse().unwrap()
+    }
+
+    fn id(name: &str) -> BackendIdentity {
+        BackendIdentity {
+            name: name.into(),
+            url: format!("https://{name}.example.test/mcp"),
+            credential: None,
+        }
     }
 
     fn rule() -> AffinityRule {
@@ -215,8 +234,8 @@ mod tests {
     #[test]
     fn lookup_respects_ttl() {
         let mut t = AffinityTable::new(10);
-        t.bind("a".into(), "b1".into(), ts("2026-01-01T01:00:00Z"));
-        assert_eq!(t.lookup("a", ts("2026-01-01T00:30:00Z")), Some("b1".into()));
+        t.bind("a".into(), id("b1"), ts("2026-01-01T01:00:00Z"));
+        assert_eq!(t.lookup("a", ts("2026-01-01T00:30:00Z")), Some(id("b1")));
         assert_eq!(t.lookup("a", ts("2026-01-01T01:00:00Z")), None);
         assert!(t.is_empty());
     }
@@ -226,10 +245,10 @@ mod tests {
         let far = ts("2030-01-01T00:00:00Z");
         let now = ts("2026-01-01T00:00:00Z");
         let mut t = AffinityTable::new(2);
-        t.bind("a".into(), "x".into(), far);
-        t.bind("b".into(), "x".into(), far);
+        t.bind("a".into(), id("x"), far);
+        t.bind("b".into(), id("x"), far);
         assert!(t.lookup("a", now).is_some()); // a is now most recent
-        t.bind("c".into(), "x".into(), far);
+        t.bind("c".into(), id("x"), far);
         assert_eq!(t.len(), 2);
         assert!(t.lookup("b", now).is_none());
         assert!(t.lookup("a", now).is_some());
