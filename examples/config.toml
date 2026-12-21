@@ -1,0 +1,63 @@
+# Example Shuffle configuration: a keyless and a keyed Firecrawl Backend,
+# served as one Backend Pool. Keyless is used until its Quota is Exhausted,
+# then calls fall back to the keyed Backend.
+#
+# Default location: $XDG_CONFIG_HOME/shuffle/config.toml (override with --config).
+# Every setting is hot-reloadable except `version` and `[listeners.*]`.
+
+version = 1                              # required; unknown keys are rejected everywhere
+
+[daemon]
+idle_exit = "30m"                        # an auto-spawned daemon exits after this long with no Clients
+
+[defaults]                               # fallbacks for every Backend and Pool unless overridden
+connect  = "10s"                         # connect timeout; exceeding it counts as Not delivered
+idle     = "60s"                         # no bytes and no progress for this long counts as Maybe executed
+deadline = "5m"                          # whole request, across every failover attempt
+unhealthy_backoff = { base = "30s", cap = "5m" }
+refetch_floor    = "60s"                 # minimum interval between one Backend's tools/list refetches
+first_fetch_wait = "3s"                  # bounded wait on the first tools/list when no list is persisted
+affinity = { ttl = "4h", max_entries = 10000 }
+
+[backends.keyless]
+url    = "https://mcp.firecrawl.dev/v2/mcp"
+preset = "firecrawl"                     # Quota matchers, cooldown guesses, tool settings, Affinity rules
+
+[backends.keyed]
+url        = "https://mcp.firecrawl.dev/v2/mcp"
+preset     = "firecrawl"
+# The config holds a pointer to the secret, never the secret itself.
+# `file` is re-read when it changes; `env` is fixed for the daemon's lifetime.
+credential = { file = "~/.config/shuffle/firecrawl.key" }   # or { env = "FIRECRAWL_API_KEY" }
+# Optional Reset pin; turns off Reset learning for this Backend.
+# quota = { daily_at = "00:00", tz = "UTC" }   # or { cooldown = "1h" }
+
+[[backends.keyless.matchers]]            # same name replaces a preset entry; a new name adds one
+name    = "custom-quota"
+when    = { is_error_prefix = "Quota exceeded" }   # or { error_code = "..." } / { http_status = 402 }
+outcome = "exhausted"                    # exhausted | refused_transient
+cooldown_guess = "1h"
+# disable = ["<preset entry name>"] removes a preset entry (Backend or Pool level).
+
+[pools.web]
+backends = ["keyless", "keyed"]          # order is the Routing Rule order
+routing  = { type = "ordered_fallback" }
+
+[pools.web.tools.firecrawl_crawl]        # per-tool overrides; the lead Backend's preset wins on conflict
+retry_safe = false
+deadline   = "30m"
+idle       = "5m"
+
+[[pools.web.affinity]]                   # the Firecrawl preset already ships this rule; shown for shape
+name  = "firecrawl-upload"
+mint  = { tool = "firecrawl_parse", result = "/structuredContent/uploadRef", expires_at = "/structuredContent/expiresAt" }
+# result_regex = "..."                   # optional fallback over the result's text content
+carry = [{ tool = "firecrawl_parse", argument = "/uploadRef" }]
+
+[listeners.local]                        # socket path is derived (ADR-0002), not configurable
+pool = "web"                             # optional when exactly one Pool exists
+
+[listeners.http]                         # opened only by a foreground `shuffle serve`
+bind = "127.0.0.1:8787"
+path = "/mcp"
+pool = "web"

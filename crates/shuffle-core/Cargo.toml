@@ -1,0 +1,20 @@
+[package]
+name = "shuffle-core"
+version = "0.1.0"
+description = "Core of Shuffle, an MCP server multiplexer. Has no MCP SDK dependency (ADR-0003)."
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+humantime-serde = "1"
+jiff = { version = "0.2", features = ["serde"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+toml = "0.9"
+
+[lints]
+workspace = true
