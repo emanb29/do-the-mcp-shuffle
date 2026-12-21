@@ -2,6 +2,7 @@
 
 pub mod affinity;
 pub mod call;
+pub mod catalog;
 pub mod classify;
 pub mod config;
 pub mod dispatch;
