@@ -208,7 +208,7 @@ backends = ["keyless", "plain"]
         assert_eq!(e.backends["keyless"].idle, Duration::from_secs(90));
         assert_eq!(e.backends["plain"].idle, Duration::from_secs(60));
         assert_eq!(e.backends["plain"].connect, Duration::from_secs(10));
-        assert!(e.backends["plain"].matchers.is_empty());
+        assert_eq!(e.backends["plain"].matchers.len(), 0);
     }
 
     #[test]
@@ -249,14 +249,14 @@ backends = ["k"]
 disable = ["firecrawl-upload", "firecrawl_crawl"]
 "#;
         let e = Effective::from_config(&Config::from_toml_str(s).unwrap());
-        assert!(!e.backends["k"].matchers.is_empty());
+        assert_ne!(e.backends["k"].matchers.len(), 0);
         assert!(
             e.backends["k"]
                 .matchers
                 .iter()
                 .all(|m| m.name != "firecrawl-http-402")
         );
-        assert!(e.pools["web"].affinity.is_empty());
+        assert_eq!(e.pools["web"].affinity.len(), 0);
         assert_eq!(
             e.pools["web"].tool("firecrawl_crawl").deadline,
             Duration::from_secs(300)

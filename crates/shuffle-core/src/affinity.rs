@@ -195,7 +195,10 @@ mod tests {
         let now = ts("2026-01-01T00:00:00Z");
         let got = minted_ids(&[rule()], "parse", &r, now, Duration::from_secs(60));
         assert_eq!(got, [("xyz".to_owned(), ts("2026-01-01T00:01:00Z"))]);
-        assert!(minted_ids(&[rule()], "other", &r, now, Duration::ZERO).is_empty());
+        assert_eq!(
+            minted_ids(&[rule()], "other", &r, now, Duration::ZERO).len(),
+            0
+        );
     }
 
     #[test]

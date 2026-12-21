@@ -376,7 +376,7 @@ async fn unknown_tool_gets_a_synthesized_error() {
     let out = d.call("web", &call("nope")).await;
 
     assert!(text_of(&out).contains("nope"));
-    assert!(t.take_calls().is_empty());
+    assert_eq!(t.take_calls().len(), 0);
 }
 
 #[tokio::test(start_paused = true)]
