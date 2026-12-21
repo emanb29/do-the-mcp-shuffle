@@ -6,11 +6,13 @@
 use std::time::Duration;
 
 use jiff::{Timestamp, Zoned};
+use serde::{Deserialize, Serialize};
 
 use crate::config::{Backoff, QuotaPin};
 
 /// Where a predicted Reset came from, shown to the agent when every Backend is out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ResetSource {
     /// Learned from past recoveries.
     Learned,
@@ -24,7 +26,7 @@ pub enum ResetSource {
     Probe,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResetPrediction {
     pub at: Timestamp,
     pub source: ResetSource,
@@ -37,12 +39,13 @@ pub enum Availability {
     Unhealthy { until: Timestamp },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ExhaustedMark {
-    reset: ResetPrediction,
-    last_refusal: Timestamp,
+/// A Backend's standing Quota refusal. Persisted in the state file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExhaustedMark {
+    pub reset: ResetPrediction,
+    pub last_refusal: Timestamp,
     /// The Backend's own refusal text, repeated in later fail-fast reports.
-    message: String,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +83,20 @@ impl Health {
             Some(u) if now < u.until => Availability::Unhealthy { until: u.until },
             _ => Availability::Available,
         }
+    }
+
+    /// Health restored from the state file: Exhausted only. Unhealthy is never
+    /// persisted.
+    pub fn from_exhausted(mark: Option<ExhaustedMark>) -> Self {
+        Self {
+            exhausted: mark,
+            unhealthy: None,
+        }
+    }
+
+    /// The standing Quota refusal, for the state file.
+    pub fn exhausted_mark(&self) -> Option<&ExhaustedMark> {
+        self.exhausted.as_ref()
     }
 
     /// The text of the most recent Quota refusal, while one is on record.

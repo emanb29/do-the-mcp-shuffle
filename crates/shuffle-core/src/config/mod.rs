@@ -26,7 +26,7 @@ pub enum ConfigError {
 
 /// What makes a Backend "the same Backend" across reloads. Quota state is keyed
 /// on it (ADR-0002): changing any part starts the Backend's state fresh.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct BackendIdentity {
     pub name: String,
     pub url: String,

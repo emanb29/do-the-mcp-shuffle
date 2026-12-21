@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use shuffle_reset::ResetEstimator;
+use shuffle_reset::{Bracket, ResetEstimator};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::affinity::{AffinityTable, carried_id, minted_ids};
@@ -18,7 +19,7 @@ use crate::classify::{Verdict, classify};
 use crate::config::BackendIdentity;
 use crate::effective::{Effective, EffectiveBackend, EffectivePool, EffectiveTool};
 use crate::health::{
-    Availability, Health, Refusal, ResetPrediction, ResetSource, add, pinned_reset,
+    Availability, ExhaustedMark, Health, Refusal, ResetPrediction, ResetSource, add, pinned_reset,
 };
 use crate::report::{self, NoBackend, Report};
 use crate::route;
@@ -97,6 +98,14 @@ pub enum Outcome {
     },
 }
 
+/// One Backend's persisted Quota state: its standing refusal and learned brackets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuotaRecord {
+    pub identity: BackendIdentity,
+    pub exhausted: Option<ExhaustedMark>,
+    pub brackets: Vec<Bracket>,
+}
+
 #[derive(Debug, Default)]
 struct State {
     health: HashMap<BackendIdentity, Health>,
@@ -126,6 +135,8 @@ enum Step {
 pub struct Dispatcher<T, O, C> {
     effective: RwLock<Arc<Effective>>,
     state: Mutex<State>,
+    /// Bumped whenever persisted Quota state changes.
+    quota_version: watch::Sender<u64>,
     transport: T,
     offers: O,
     clock: C,
@@ -136,6 +147,7 @@ impl<T: Transport, O: ToolOffers, C: Clock> Dispatcher<T, O, C> {
         Self {
             effective: RwLock::new(Arc::new(effective)),
             state: Mutex::new(State::default()),
+            quota_version: watch::channel(0).0,
             transport,
             offers,
             clock,
@@ -158,6 +170,51 @@ impl<T: Transport, O: ToolOffers, C: Clock> Dispatcher<T, O, C> {
                 .read()
                 .unwrap_or_else(PoisonError::into_inner),
         )
+    }
+
+    /// Quota state worth persisting, for every Backend that has any.
+    pub fn export_quota(&self) -> Vec<QuotaRecord> {
+        let state = self.lock();
+        let ids = state.health.keys().chain(state.estimators.keys());
+        let mut seen = std::collections::HashSet::new();
+        ids.filter(|id| seen.insert(*id))
+            .map(|id| QuotaRecord {
+                identity: id.clone(),
+                exhausted: state
+                    .health
+                    .get(id)
+                    .and_then(|h| h.exhausted_mark().cloned()),
+                brackets: state
+                    .estimators
+                    .get(id)
+                    .map(|e| e.brackets().to_vec())
+                    .unwrap_or_default(),
+            })
+            .filter(|r| r.exhausted.is_some() || !r.brackets.is_empty())
+            .collect()
+    }
+
+    /// Restores persisted Quota state. Backends that already have in-memory
+    /// state keep it: memory is newer than disk.
+    pub fn import_quota(&self, records: impl IntoIterator<Item = QuotaRecord>) {
+        let mut state = self.lock();
+        for r in records {
+            if !state.health.contains_key(&r.identity) {
+                state
+                    .health
+                    .insert(r.identity.clone(), Health::from_exhausted(r.exhausted));
+            }
+            if !state.estimators.contains_key(&r.identity) && !r.brackets.is_empty() {
+                let est =
+                    ResetEstimator::from_brackets(shuffle_reset::DEFAULT_CAPACITY, r.brackets);
+                state.estimators.insert(r.identity, est);
+            }
+        }
+    }
+
+    /// Fires whenever [`Self::export_quota`] would return something different.
+    pub fn quota_changes(&self) -> watch::Receiver<u64> {
+        self.quota_version.subscribe()
     }
 
     /// A Backend's current routing state, for status display.
@@ -339,6 +396,7 @@ impl<T: Transport, O: ToolOffers, C: Clock> Dispatcher<T, O, C> {
         let id = &backend.identity;
         let mut state = self.lock();
         let health = state.health.get(id).cloned().unwrap_or_default();
+        let mut learned = false;
         let next = match verdict {
             Verdict::Success | Verdict::ToolAnswered => {
                 let (next, recovery) = health.on_answer(now, sent_at);
@@ -347,7 +405,7 @@ impl<T: Transport, O: ToolOffers, C: Clock> Dispatcher<T, O, C> {
                 {
                     let est = state.estimators.entry(id.clone()).or_default();
                     // A bracket that is empty or a day or longer carries no information.
-                    let _ = est.record_bracket(start, end);
+                    learned = est.record_bracket(start, end).is_ok();
                 }
                 next
             }
@@ -368,7 +426,12 @@ impl<T: Transport, O: ToolOffers, C: Clock> Dispatcher<T, O, C> {
                 health.on_failure(now, eff.unhealthy_backoff)
             }
         };
+        let quota_changed = learned || next.exhausted_mark() != health.exhausted_mark();
         state.health.insert(id.clone(), next);
+        drop(state);
+        if quota_changed {
+            self.quota_version.send_modify(|v| *v += 1);
+        }
     }
 
     fn mark_failed(&self, eff: &Effective, backend: &EffectiveBackend, now: Timestamp) {
