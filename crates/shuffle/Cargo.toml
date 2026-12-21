@@ -1,0 +1,32 @@
+[package]
+name = "shuffle"
+description = "Shuffle: an MCP server multiplexer with Quota-aware fallback across Backends."
+publish = false
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+clap = { version = "4", features = ["derive"] }
+fd-lock = "4"
+jiff = "0.2"
+sha2 = "0.11"
+shuffle-core = { path = "../shuffle-core" }
+shuffle-rmcp = { path = "../shuffle-rmcp" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "signal", "process", "fs", "time", "sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+rmcp = { version = "3.16", default-features = false, features = ["server", "client", "transport-async-rw", "transport-streamable-http-server"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["test-util", "macros", "rt", "process", "io-util", "net", "rt-multi-thread"] }

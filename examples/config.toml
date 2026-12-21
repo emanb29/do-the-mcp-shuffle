@@ -61,3 +61,4 @@ pool = "web"                             # optional when exactly one Pool exists
 bind = "127.0.0.1:8787"
 path = "/mcp"
 pool = "web"
+allowed_hosts = ["localhost", "127.0.0.1", "::1"]   # Host headers accepted; add public names behind a proxy

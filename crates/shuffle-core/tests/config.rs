@@ -53,6 +53,10 @@ fn example_config_parses() {
     assert_eq!(crawl.deadline, Some(Duration::from_secs(30 * 60)));
     assert_eq!(cfg.pools["web"].affinity[0].carry[0].argument, "/uploadRef");
     assert_eq!(cfg.listeners.http.as_ref().unwrap().path, "/mcp");
+    assert_eq!(
+        cfg.listeners.http.as_ref().unwrap().allowed_hosts,
+        ["localhost", "127.0.0.1", "::1"]
+    );
 }
 
 #[test]

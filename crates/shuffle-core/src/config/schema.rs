@@ -305,10 +305,18 @@ pub struct HttpListener {
     pub path: String,
     /// Pool served. Optional when exactly one Pool exists.
     pub pool: Option<String>,
+    /// `Host` header values accepted (DNS-rebinding protection). Behind a reverse
+    /// proxy, list the public host names.
+    #[serde(default = "HttpListener::default_allowed_hosts")]
+    pub allowed_hosts: Vec<String>,
 }
 
 impl HttpListener {
     fn default_path() -> String {
         "/mcp".to_owned()
+    }
+
+    fn default_allowed_hosts() -> Vec<String> {
+        ["localhost", "127.0.0.1", "::1"].map(String::from).to_vec()
     }
 }
