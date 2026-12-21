@@ -1,0 +1,20 @@
+[package]
+name = "shuffle-reset"
+version = "0.1.0"
+description = "Learns when a Backend's daily Quota Resets, from observed refusal/success brackets (Marzullo's algorithm on the circular day)."
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+jiff = { version = "0.2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/shuffle-core"]
+members = ["crates/shuffle-core", "crates/shuffle-reset"]
 
 [workspace.package]
 edition = "2024"
