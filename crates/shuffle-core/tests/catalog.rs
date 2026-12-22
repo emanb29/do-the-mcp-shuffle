@@ -251,3 +251,26 @@ async fn reload_fetches_new_backends_and_forgets_removed_ones() {
     assert_eq!(names(&c.union("web")), ["x:a", "z:b2"]);
     assert_eq!(c.snapshot().len(), 2);
 }
+
+#[tokio::test(start_paused = true)]
+async fn wait_ready_waits_only_for_unsettled_backends_and_is_bounded() {
+    let src = Arc::new(FakeSource::default());
+    src.reply("a", 1, &[tool("x", "a")]);
+    src.reply("b", 10, &[tool("z", "b")]);
+    let c = catalog(&src);
+    c.start();
+
+    let start = tokio::time::Instant::now();
+    c.wait_ready("web").await;
+    assert_eq!(
+        start.elapsed(),
+        Duration::from_secs(3),
+        "bounded by first_fetch_wait"
+    );
+    assert!(c.offers("a", "x"));
+
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let start = tokio::time::Instant::now();
+    c.wait_ready("web").await;
+    assert_eq!(start.elapsed(), Duration::ZERO, "no wait once settled");
+}

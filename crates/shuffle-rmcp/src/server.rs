@@ -164,6 +164,13 @@ where
                 .as_ref()
                 .and_then(rmcp::model::RequestMetaObject::get_progress_token)
         });
+        // A Client may call before it lists: don't race the first tool-list fetch.
+        tokio::select! {
+            () = self.inner.catalog.wait_ready(&self.inner.pool) => {}
+            () = context.ct.cancelled() => {
+                return Err(ErrorData::internal_error("cancelled by the Client", None));
+            }
+        }
         let (sink, mut progress) = progress_channel(token.is_some());
         let mut last = f64::NEG_INFINITY;
         let outcome = {
