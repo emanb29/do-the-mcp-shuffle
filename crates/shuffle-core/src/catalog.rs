@@ -136,9 +136,24 @@ impl<S: ToolSource> Catalog<S> {
     /// The tools a Pool shows. Waits up to each un-fetched Backend's
     /// `first_fetch_wait`, and schedules background refetches for stale lists.
     pub async fn pool_tools(self: &Arc<Self>, pool: &str) -> Vec<Value> {
+        self.wait_ready(pool).await;
+        let eff = self.effective();
+        if let Some(p) = eff.pools.get(pool) {
+            for b in &p.backends {
+                self.refresh(b);
+            }
+        }
+        self.union(pool)
+    }
+
+    /// Waits until every Backend in the Pool has finished its first fetch,
+    /// bounded by the longest `first_fetch_wait` among those still pending.
+    /// Returns at once when all have settled. Callers use it before routing a
+    /// call, so a Client that calls before listing doesn't race the fetch.
+    pub async fn wait_ready(&self, pool: &str) {
         let eff = self.effective();
         let Some(p) = eff.pools.get(pool) else {
-            return Vec::new();
+            return;
         };
         let members: Vec<&EffectiveBackend> = p
             .backends
@@ -153,10 +168,6 @@ impl<S: ToolSource> Catalog<S> {
         if let Some(wait) = wait {
             self.wait_settled(&members, wait).await;
         }
-        for b in &members {
-            self.refresh(&b.name);
-        }
-        self.union(pool)
     }
 
     /// The Pool's union right now, without waiting or refreshing.

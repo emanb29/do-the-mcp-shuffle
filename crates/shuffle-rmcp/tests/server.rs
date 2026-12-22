@@ -206,3 +206,20 @@ async fn http_router_serves_the_pool_statelessly() {
     let text = serde_json::to_value(&result).unwrap()["content"][0]["text"].clone();
     assert_eq!(text, "firecrawl_scrape from a");
 }
+
+#[tokio::test]
+async fn a_call_before_any_listing_waits_for_the_first_fetch() {
+    let a = Mock::new("a", &["only_a"]).spawn().await;
+    let b = Mock::new("b", &["only_b"]).spawn().await;
+    let (server, _) = shuffle(&two_backends(&a, &b, ""));
+    let client = client(server, Recorder::default()).await;
+
+    let result = client
+        .peer()
+        .call_tool(CallToolRequestParams::new("only_b"))
+        .await
+        .unwrap();
+
+    let text = serde_json::to_value(&result).unwrap()["content"][0]["text"].clone();
+    assert_eq!(text, "only_b from b");
+}
